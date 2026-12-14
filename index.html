@@ -3567,83 +3567,25 @@ const KEEPA2_FILTERS = [
     checks: [["在庫数_TC", "取引先"], ["在庫数_自社", "自社"]],
     apply: (q) => q,
     ors: (v) => (v === "all" ? null : v.split(",").map((c) => `${c}.gte.1`).join(",")) },
-  ...rangeFilters("kf2Score", "売れ筋ポイント", "売れ筋ポイント", SCORE_STEPS, (n) => `${n}点`),
-  ...rangeFilters("kf2Profit", "想定利益", "想定利益", PROFIT_STEPS, (n) => `${n.toLocaleString()}円`),
-  ...rangeFilters("kf2Buy", "買い時ポイント", "買い時ポイント", SCORE_STEPS, (n) => `${n}点`),
-  ...rangeFilters("kf2BuyProfit", "買い時利益", "買い時利益", PROFIT_STEPS, (n) => `${n.toLocaleString()}円`),
   { key: "kf2Category", id: "kf2Category", label: "大ランキング名",
     options: [["all", "全て"], ...KEEPA_CATEGORIES.map((c) => [c, c])],
     apply: (q, v) => (v === "all" ? q : q.eq("大ランキング名", v)) },
-  ...rangeFilters("kf2Drops30", "売れた回数(30日)", "大ランキング下降回数_30日", DROP_STEPS, (n) => `${n}回`, { custom: true }),
-  ...sellerRangeFilters("kf2Sellers", "新品出品者数", "新品_出品者数"),
-  { key: "kf2Pattern", id: "kf2Pattern", label: "売れ筋パターン",
-    options: [["all", "全て"], ["Amazon不在", "Amazon不在"], ["Amazon在庫切れあり", "Amazon在庫切れあり"], ["Amazon常駐", "Amazon常駐"]],
-    apply: (q, v) => (v === "all" ? q : q.eq("売れ筋パターン", v)) },
-  { key: "kf2Release", id: "kf2ReleaseMin", label: "発売日", range: "start",
-    options: [["all", "下限なし"], ...RELEASE_YEARS.map((y) => [String(y), `${y}年`])],
-    apply: (q, v) => (v === "all" ? q : q.gte("採用_発売日", `${v}-01-01`)) },
-  { key: "kf2Release", id: "kf2ReleaseMax", label: "〜", range: "end",
-    options: [["all", "上限なし"], ...RELEASE_YEARS.map((y) => [String(y), `${y}年`])],
-    apply: (q, v) => (v === "all" ? q : q.lte("採用_発売日", `${v}-12-31`)) },
-  { key: "kf2SubCategory", id: "kf2SubCategory", label: "小ランキング名", type: "text", placeholder: "例：人形、プラモデル",
-    apply: (q, v) => {
-      const kw = v === "all" ? "" : cleanKeyword(v);
-      return kw ? q.ilike("小ランキング名", `%${kw}%`) : q;
-    } },
-  ...rangeFilters("kf2List", "参考価格(仕入れ)", "採用_定価", PRICE_STEPS, (n) => `${n.toLocaleString()}円`),
-  ...rangeFilters("kf2Sell", "販売価格(30日平均)", "新品_最安値_平均30日", PRICE_STEPS, (n) => `${n.toLocaleString()}円`),
-  ...rangeFilters("kf2Discount", "割引率", "割引率", PERCENT_STEPS, (n) => `${n}%`),
-  ...rangeFilters("kf2Monthly", "月間販売数", "月間販売数", MONTHLY_STEPS, (n) => `${n.toLocaleString()}個`),
-  ...rangeFilters("kf2Drops90", "売れた回数(90日)", "大ランキング下降回数_90日", DROP_STEPS, (n) => `${n}回`, { custom: true }),
-  { key: "kf2Drops7", id: "kf2Drops7", label: "直近7日の売れ", options: [["all", "全て"], ["yes", "売れあり"], ["no", "売れなし"]],
-    apply: (q, v) => (v === "yes" ? q.gte("大ランキング下降回数_7日", 1) : v === "no" ? q.not("初回取得日時", "is", null) : q),
-    ors: (v) => (v === "no" ? "大ランキング下降回数_7日.is.null,大ランキング下降回数_7日.eq.0" : null) },
-  ...rangeFilters("kf2High30", "高値で売れた回数(30日)", "高値時ランキング下降回数_30日", HIGH30_STEPS, (n) => `${n}回`),
-  ...rangeFilters("kf2HighRate30", "高値期間割合(30日)", "高値期間割合_30日", PERCENT_STEPS, (n) => `${n}%`),
-  { key: "kf2NoDrop", id: "kf2NoDrop", label: "値崩れなし", options: [["all", "全て"], ["yes", "値崩れなしのみ"]],
-    apply: (q, v) => (v === "yes" ? q.eq("値崩れなし", true) : q) },
-  { key: "kf2OverList", id: "kf2OverList", label: "定価超え", options: [["all", "全て"], ["yes", "定価超えで売れているもののみ"]],
-    apply: (q, v) => (v === "yes" ? q.eq("定価超え", true) : q) },
-  ...sellerRangeFilters("kf2UsedSellers", "中古出品者数", "中古_出品者数"),
-  { key: "kf2Amazon", id: "kf2Amazon", label: "Amazon本体(現在)", options: [["all", "全て"], ["none", "出品なし"], ["sell", "出品あり"]],
-    apply: (q, v) => (v === "none" ? q.is("Amazon価格", null).not("初回取得日時", "is", null)
-      : v === "sell" ? q.not("Amazon価格", "is", null) : q) },
-  ...rangeFilters("kf2Rank", "ランキング(7日最高)", "大ランキング順位最小_7日", RANK_STEPS, (n) => `${n.toLocaleString()}位`),
-  ...rangeFilters("kf2Oos90", "Amazon在庫切れ率(90日)", "Amazon在庫切れ率_90日", PERCENT_STEPS, (n) => `${n}%`),
-  { key: "kf2ShipSize", id: "kf2ShipSize", label: "配送サイズ",
-    options: [["all", "全て"], ...SHIP_SIZES.map((s) => [s, /^\d+$/.test(s) ? `${s}サイズ` : s])],
-    apply: (q, v) => (v === "all" ? q : q.eq("配送サイズ", v)) },
+  // 新_売れ筋タブ独自の条件（Keepaから取得した値で絞る）
+  // 90日間でAmazon本体の在庫切れが1回以上起きている商品（Amazon在庫切れ回数_90日が1以上）
+  { key: "kf2Oos90Count", id: "kf2Oos90Count", label: "在庫切れ(90日)", options: [["all", "全て"], ["yes", "1回以上あり"]],
+    apply: (q, v) => (v === "yes" ? q.gte("Amazon在庫切れ回数_90日", 1) : q) },
+  // 90日間で1回以上売れている商品（大ランキング下降回数_90日が1以上）
+  { key: "kf2Sold90", id: "kf2Sold90", label: "売れた実績(90日)", options: [["all", "全て"], ["yes", "1回以上あり"]],
+    apply: (q, v) => (v === "yes" ? q.gte("大ランキング下降回数_90日", 1) : q) },
 ];
 
 const KEEPA2_FILTER_HELP = {
   kf2Keyword: "ASIN・商品名・メーカー・型番・JANで探す基本の検索",
   kf2Maker: "メーカーを検索して、チェックで複数選んで絞る",
   kf2Stock: "チェックしたところ（取引先・自社）のどれかに在庫がある商品だけ見たいとき",
-  kf2Score: "出品して売れるかの総合判断",
-  kf2Profit: "定価で仕入れたときの儲け",
-  kf2Buy: "今が仕入れ時かの総合判断",
-  kf2BuyProfit: "今の価格で仕入れたときの儲け",
   kf2Category: "ジャンルを絞る",
-  kf2Drops30: "売れる頻度（大ランキング下降回数_30日）",
-  kf2Sellers: "ライバルの多さ",
-  kf2Pattern: "Amazon本体の出品状況（不在・在庫切れあり・常駐）で絞る",
-  kf2Release: "発売された年の範囲で、新しい商品・古い商品に絞る",
-  kf2SubCategory: "細かいジャンル（小ランキング名）の一部の文字で絞る",
-  kf2List: "仕入れ値の目安（定価・税込）の価格帯で絞る",
-  kf2Sell: "売値の目安（新品最安値の30日平均）の価格帯で絞る",
-  kf2Discount: "定価（税込）に対して今の新品最安値が何%安いか（50%以上＝半額以下で買える）",
-  kf2Monthly: "Amazonの「過去1か月の購入数」で絞る（よく売れる商品にだけ値がある）",
-  kf2Drops90: "長い期間（90日）で安定して売れているか",
-  kf2Drops7: "直近7日に売れているか（今も売れているか）",
-  kf2High30: "価格が高いときにも売れた実績（30日）",
-  kf2HighRate30: "価格が高い状態だった時間の割合（30日）",
-  kf2NoDrop: "今の新品最安値が30日平均の90%以上（値崩れしていない）",
-  kf2OverList: "新品最安値の30日平均が定価より高い（定価以上で売れている）",
-  kf2UsedSellers: "中古のライバルの多さ",
-  kf2Amazon: "Amazon本体が今出品しているか",
-  kf2Rank: "直近7日で一番良かった順位で絞る",
-  kf2Oos90: "Amazon本体が在庫切れしやすいか（90日の在庫切れ率）",
-  kf2ShipSize: "送料の目安になる配送サイズで絞る",
+  kf2Oos90Count: "90日間でAmazon本体の在庫切れが1回以上起きている商品（Amazon在庫切れ回数_90日）",
+  kf2Sold90: "90日間で1回以上売れている商品（大ランキング下降回数_90日）",
 };
 function keepa2HelpMark(key) {
   const help = KEEPA2_FILTER_HELP[key];
@@ -3655,31 +3597,16 @@ function keepa2FilterLabel(f) {
 
 const KEEPA2_FILTER_GROUPS = KEEPA2_FILTERS.filter((f) => f.range !== "end").map((f) => ({ key: f.key, label: f.label }));
 const KEEPA2_FILTER_CATEGORIES = [
-  ["基本", ["kf2Keyword", "kf2Maker", "kf2Category", "kf2SubCategory", "kf2Release", "kf2ShipSize"]],
+  ["基本", ["kf2Keyword", "kf2Maker", "kf2Category"]],
   ["在庫", ["kf2Stock"]],
-  ["点数・利益", ["kf2Score", "kf2Profit", "kf2Buy", "kf2BuyProfit", "kf2Pattern"]],
-  ["ランキング・売れ行き", ["kf2Rank", "kf2Drops30", "kf2Drops90", "kf2Drops7", "kf2High30", "kf2Monthly"]],
-  ["価格", ["kf2List", "kf2Sell", "kf2Discount", "kf2NoDrop", "kf2OverList", "kf2HighRate30"]],
-  ["出品者・Amazon", ["kf2Sellers", "kf2UsedSellers", "kf2Amazon", "kf2Oos90"]],
+  ["売れ行き・在庫切れ", ["kf2Oos90Count", "kf2Sold90"]],
 ];
 
-const KEEPA2_DEFAULT_KEYS = ["kf2Keyword", "kf2Maker", "kf2Stock", "kf2Score", "kf2Profit", "kf2Buy", "kf2BuyProfit",
-  "kf2Category", "kf2Drops30", "kf2Sellers"];
-const KEEPA2_DEFAULT_VALUES = { kf2ScoreMin: "70", kf2ProfitMin: "1500", kf2Category: "おもちゃ", kf2Drops30Min: "8" };
-const KEEPA2_PRESET_PATTERNS = {
-  "売価更新用": {
-    keys: ["kf2Keyword", "kf2Maker", "kf2Stock", "kf2Rank", "kf2Drops30", "kf2Drops7", "kf2Score", "kf2Category"],
-    values: { kf2Stock: "在庫数_TC,在庫数_自社", kf2RankMax: "50000", kf2Drops30Min: "1" },
-  },
-  "探すやつ": {
-    keys: ["kf2Keyword", "kf2Maker", "kf2Rank", "kf2Pattern", "kf2Drops30", "kf2Score", "kf2Profit", "kf2Sellers", "kf2Category"],
-    values: { kf2RankMax: "100000", kf2Pattern: "Amazon不在", kf2Drops30Min: "1" },
-  },
-  "買うやつ": {
-    keys: ["kf2Keyword", "kf2Maker", "kf2Rank", "kf2Discount", "kf2Buy", "kf2BuyProfit", "kf2Drops30", "kf2Category"],
-    values: { kf2RankMax: "50000", kf2DiscountMin: "50" },
-  },
-};
+// 新_売れ筋タブは項目を絞ったため、デフォルトは全項目を表示する（値は大ランキング名＝おもちゃのみ）
+const KEEPA2_DEFAULT_KEYS = ["kf2Keyword", "kf2Maker", "kf2Stock", "kf2Category", "kf2Oos90Count", "kf2Sold90"];
+const KEEPA2_DEFAULT_VALUES = { kf2Category: "おもちゃ" };
+// 売れ筋タブ用の固定フィルター（売価更新用など）は、新_売れ筋タブには無い項目を使うため持たない
+const KEEPA2_PRESET_PATTERNS = {};
 const keepa2IsFixedPattern = (name) => name === KEEPA_DEFAULT_PATTERN || !!KEEPA2_PRESET_PATTERNS[name];
 
 const KEEPA2_PATTERN_STORAGE = "keepa2FilterPatterns_v1";

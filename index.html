@@ -511,6 +511,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
     <button type="button" class="tab-button" id="researchTabButton">リサーチ</button>
     <button type="button" class="tab-button" id="keepaTabButton">売れ筋</button>
     <button type="button" class="tab-button" id="keepa2TabButton">新_売れ筋</button>
+    <button type="button" class="tab-button" id="keepa3TabButton">新_売れ筋2</button>
   </div>
 
   <div id="orderTabView">
@@ -751,6 +752,31 @@ tbody tr:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
       </table>
     </div>
     <div class="keepa-pager" id="keepa2PagerBottom"></div>
+  </section>
+  </div>
+
+  <!-- 新_売れ筋2タブ：売れ筋タブの複製。項目・条件・並び替えは独自に持つ -->
+  <div id="keepa3TabView" hidden>
+  <section class="panel" id="keepa3FilterPanel">
+    <div class="filter-row" id="keepa3FilterRow"></div>
+  </section>
+  <section class="panel" id="keepa3ListPanel">
+    <div class="panel-header">
+      <h2>新_売れ筋2</h2>
+      <p class="caption" id="keepa3ListCaption"></p>
+      <div class="keepa-column-settings">
+        <button type="button" class="detail-button keepa-settings-button" id="keepa3ColumnSettings">表示項目設定</button>
+        <span class="keepa-pattern-name" id="keepa3ColumnPatternName"></span>
+      </div>
+    </div>
+    <div class="keepa-pager" id="keepa3PagerTop"></div>
+    <div class="table-wrap keepa-table-wrap">
+      <table class="keepa-table">
+        <thead><tr id="keepa3HeadRow"></tr></thead>
+        <tbody id="keepa3ListBody"></tbody>
+      </table>
+    </div>
+    <div class="keepa-pager" id="keepa3PagerBottom"></div>
   </section>
   </div>
 </div>
@@ -1856,6 +1882,7 @@ const TABS = [
   { button: "researchTabButton", view: "researchTabView" },
   { button: "keepaTabButton", view: "keepaTabView" },
   { button: "keepa2TabButton", view: "keepa2TabView" },
+  { button: "keepa3TabButton", view: "keepa3TabView" },
 ];
 function wireTabButtons() {
   for (const tab of TABS) {
@@ -1868,6 +1895,8 @@ function wireTabButtons() {
       if (tab.view === "keepaTabView" && !keepaLoaded) loadKeepaPage(1);
       // 新_売れ筋タブも同様（売れ筋タブの複製。独自の状態で1ページ目を読み込む）
       if (tab.view === "keepa2TabView" && !keepa2Loaded) loadKeepa2Page(1);
+      // 新_売れ筋2タブも同様（新_売れ筋タブの複製）
+      if (tab.view === "keepa3TabView" && !keepa3Loaded) loadKeepa3Page(1);
     });
   }
 }
@@ -4269,6 +4298,905 @@ function renderKeepa2Pagers() {
   }
 }
 
+// ===================================================================
+// 新_売れ筋2タブ：売れ筋タブの複製。項目の定義（KEEPA_COLUMNS等）・メーカー一覧・保存フィルターの
+// 保存先テーブルは売れ筋タブと共有し、表示中のページ・絞り込み条件・並び替え・表示項目設定など
+// 「タブごとに独立しているべき状態」だけを別の変数・別のDOM id・別のlocalStorageキーで持つ
+// ===================================================================
+let keepa3PageSize = KEEPA_DEFAULT_PAGE_SIZE;
+let keepa3Page = 1;
+let keepa3Total = 0;
+let keepa3Loaded = false;
+
+// 表示項目設定（新_売れ筋2タブ用。保存先は売れ筋タブと別のキーにする）
+const KEEPA3_COLUMN_STORAGE = "keepa3ColumnPatterns_v1";
+function loadKeepa3ColumnState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEEPA3_COLUMN_STORAGE) || "null");
+    if (s && s.patterns && typeof s.patterns === "object") return s;
+  } catch (e) { /* 読めなければ初期状態 */ }
+  return { patterns: {}, current: KEEPA_COLUMN_DEFAULT };
+}
+function saveKeepa3ColumnState() {
+  try {
+    localStorage.setItem(KEEPA3_COLUMN_STORAGE, JSON.stringify(keepa3ColumnState));
+    return true;
+  } catch (e) {
+    alert("このブラウザでは保存できませんでした（プライベートモード等）。");
+    return false;
+  }
+}
+let keepa3ColumnState = loadKeepa3ColumnState();
+if (keepa3ColumnState.current !== KEEPA_COLUMN_DEFAULT && !keepa3ColumnState.patterns[keepa3ColumnState.current]) {
+  keepa3ColumnState.current = KEEPA_COLUMN_DEFAULT;
+}
+function keepa3ColumnPatternCols(name) {
+  const cols = name === KEEPA_COLUMN_DEFAULT ? KEEPA_DISPLAY_COLUMNS : keepa3ColumnState.patterns[name];
+  return (cols || KEEPA_DISPLAY_COLUMNS).filter((c) => KEEPA_COLUMN_CHOICES.includes(c));
+}
+let keepa3ShownColumns = new Set(keepa3ColumnPatternCols(keepa3ColumnState.current));
+const keepa3DisplayColumnList = () => KEEPA_COLUMN_CHOICES.filter((c) => keepa3ShownColumns.has(c));
+const keepa3ColumnDirty = () =>
+  keepa3DisplayColumnList().join(",") !== keepa3ColumnPatternCols(keepa3ColumnState.current).join(",");
+function updateKeepa3ColumnPatternName() {
+  const el = document.getElementById("keepa3ColumnPatternName");
+  if (el) el.textContent = keepa3ColumnState.current + (keepa3ColumnDirty() ? "＊" : "");
+}
+function refreshKeepa3Columns() {
+  updateKeepa3ColumnPatternName();
+  if (keepa3Loaded) renderKeepa3Table(keepa3Rows);
+}
+
+function ensureKeepa3ColumnModal() {
+  if (document.getElementById("keepa3ColumnModal")) return;
+  const wrap = document.createElement("div");
+  wrap.className = "modal-overlay";
+  wrap.id = "keepa3ColumnModal";
+  wrap.hidden = true;
+  wrap.innerHTML = `<div class="modal-box modal-box-wide">` +
+    `<button type="button" class="modal-close" id="keepa3ColumnModalClose" aria-label="閉じる">×</button>` +
+    `<div class="modal-scroll" id="keepa3ColumnModalBody"></div></div>`;
+  document.body.appendChild(wrap);
+  document.getElementById("keepa3ColumnModalClose").addEventListener("click", () => { wrap.hidden = true; });
+  wrap.addEventListener("click", (e) => { if (e.target === wrap) wrap.hidden = true; });
+}
+
+function renderKeepa3ColumnModal(status = "") {
+  const body = document.getElementById("keepa3ColumnModalBody");
+  const cur = keepa3ColumnState.current;
+  const names = [KEEPA_COLUMN_DEFAULT, ...Object.keys(keepa3ColumnState.patterns)];
+  const isDefault = cur === KEEPA_COLUMN_DEFAULT;
+  const label = (c) => (KEEPA_SHORT_LABELS[c] ? `${KEEPA_SHORT_LABELS[c]}（${c}）` : c);
+  body.innerHTML =
+    `<h3 class="modal-product-title">表示項目設定</h3>` +
+    `<div class="keepa-fm-row"><label class="filter-field"><span class="filter-label">保存した表示項目</span>` +
+    `<select id="kcm2Pattern">${names.map((n) => `<option value="${escapeKeepa(n)}"${n === cur ? " selected" : ""}>` +
+      `${escapeKeepa(n)}</option>`).join("")}</select></label>` +
+    `<button type="button" class="detail-button" id="kcm2Delete"${isDefault ? " disabled" : ""}>この表示項目を削除</button></div>` +
+    `<p class="caption">チェックを入れた項目だけが一覧に表示されます（チェックするとすぐ反映。通信はしません）。</p>` +
+    `<div class="keepa-fm-row"><button type="button" class="detail-button" id="kcm2All">すべて選択</button>` +
+    `<button type="button" class="detail-button" id="kcm2None">すべて解除</button></div>` +
+    keepaGroupedChecksHtml(
+      KEEPA_COLUMN_CHOICES.map((c) => ({ value: c, label: label(c), checked: keepa3ShownColumns.has(c) })),
+      KEEPA_COLUMN_CATEGORIES, keepaColumnCategory) +
+    `<div class="keepa-fm-footer"><span class="keepa-fm-status">${escapeKeepa(status || (keepa3ColumnDirty() ? "未保存の変更があります" : ""))}</span>` +
+    `<button type="button" class="detail-button keepa-search-button" id="kcm2Save">上書き保存</button>` +
+    `<button type="button" class="detail-button" id="kcm2SaveAs">新しい表示項目として保存</button></div>`;
+
+  body.querySelectorAll(".keepa-fm-grid input[type=checkbox]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (cb.checked) keepa3ShownColumns.add(cb.value); else keepa3ShownColumns.delete(cb.value);
+      refreshKeepa3Columns();
+      renderKeepa3ColumnModal();
+    });
+  });
+  document.getElementById("kcm2All").addEventListener("click", () => {
+    keepa3ShownColumns = new Set(KEEPA_COLUMN_CHOICES);
+    refreshKeepa3Columns();
+    renderKeepa3ColumnModal();
+  });
+  document.getElementById("kcm2None").addEventListener("click", () => {
+    keepa3ShownColumns = new Set();
+    refreshKeepa3Columns();
+    renderKeepa3ColumnModal();
+  });
+  document.getElementById("kcm2Pattern").addEventListener("change", (e) => {
+    keepa3ColumnState.current = e.target.value;
+    keepa3ShownColumns = new Set(keepa3ColumnPatternCols(keepa3ColumnState.current));
+    saveKeepa3ColumnState();
+    refreshKeepa3Columns();
+    renderKeepa3ColumnModal();
+  });
+  document.getElementById("kcm2Save").addEventListener("click", () => {
+    if (keepa3ColumnState.current === KEEPA_COLUMN_DEFAULT) {
+      alert("「デフォルト」は上書きできません。「新しい表示項目として保存」をお使いください。");
+      return;
+    }
+    keepa3ColumnState.patterns[keepa3ColumnState.current] = keepa3DisplayColumnList();
+    if (saveKeepa3ColumnState()) { updateKeepa3ColumnPatternName(); renderKeepa3ColumnModal("保存しました"); }
+  });
+  document.getElementById("kcm2SaveAs").addEventListener("click", () => {
+    const name = (prompt("新しい表示項目の名前を入力してください") || "").trim();
+    if (!name) return;
+    if (name === KEEPA_COLUMN_DEFAULT) {
+      alert("「デフォルト」という名前は使えません。");
+      return;
+    }
+    if (keepa3ColumnState.patterns[name] && !confirm(`「${name}」は既にあります。上書きしますか？`)) return;
+    keepa3ColumnState.patterns[name] = keepa3DisplayColumnList();
+    keepa3ColumnState.current = name;
+    if (saveKeepa3ColumnState()) { updateKeepa3ColumnPatternName(); renderKeepa3ColumnModal("保存しました"); }
+  });
+  document.getElementById("kcm2Delete").addEventListener("click", () => {
+    const name = keepa3ColumnState.current;
+    if (name === KEEPA_COLUMN_DEFAULT || !confirm(`「${name}」を削除しますか？`)) return;
+    delete keepa3ColumnState.patterns[name];
+    keepa3ColumnState.current = KEEPA_COLUMN_DEFAULT;
+    keepa3ShownColumns = new Set(KEEPA_DISPLAY_COLUMNS);
+    saveKeepa3ColumnState();
+    refreshKeepa3Columns();
+    renderKeepa3ColumnModal("削除しました");
+  });
+}
+document.getElementById("keepa3ColumnSettings").addEventListener("click", () => {
+  ensureKeepa3ColumnModal();
+  renderKeepa3ColumnModal();
+  document.getElementById("keepa3ColumnModal").hidden = false;
+});
+updateKeepa3ColumnPatternName();
+
+// 絞り込み欄の「その他」付き項目の表示を揃える（新_売れ筋2タブ用）
+function syncKeepa3CustomFields() {
+  for (const f of KEEPA3_FILTERS) {
+    if (!f.custom) continue;
+    const hidden = document.getElementById(f.id);
+    if (!hidden) continue;
+    const sel = document.getElementById(f.id + "Sel");
+    const num = document.getElementById(f.id + "Num");
+    const v = hidden.value || "all";
+    const isOption = f.options.some(([o]) => o === v);
+    sel.value = isOption ? v : "custom";
+    num.hidden = isOption;
+    num.value = isOption ? "" : v;
+  }
+}
+
+// 並び替え（新_売れ筋2タブ用。初期はランキングの良い順のみ）
+let keepa3Sorts = KEEPA_DEFAULT_SORTS.map((s) => ({ ...s }));
+const keepa3SortLabel = () => keepa3Sorts.map((s) => `${s.col}の${s.asc ? "昇順" : "降順"}`).join(" → ");
+function toggleKeepa3Sort(col, asc) {
+  const i = keepa3Sorts.findIndex((s) => s.col === col);
+  if (i < 0) keepa3Sorts.push({ col, asc });
+  else if (keepa3Sorts[i].asc !== asc) keepa3Sorts[i].asc = asc;
+  else keepa3Sorts.splice(i, 1);
+  if (!keepa3Sorts.length) keepa3Sorts = KEEPA_DEFAULT_SORTS.map((s) => ({ ...s }));
+}
+const keepa3SortIsDefault = () => JSON.stringify(keepa3Sorts) === JSON.stringify(KEEPA_DEFAULT_SORTS);
+
+// ■絞り込み項目（新_売れ筋2タブ用。項目・選択肢は売れ筋タブと同じ内容、idだけ別にする）
+const KEEPA3_FILTERS = [
+  { key: "kf3Keyword", id: "kf3Keyword", label: "キーワード", type: "text", placeholder: "ASIN・タイトル・メーカー・型番・JAN",
+    apply: (q) => q,
+    ors: (v) => {
+      const kw = v === "all" ? "" : cleanKeyword(v);
+      if (!kw) return null;
+      return ["ASIN", "タイトル", "採用_メーカー名", "採用_型番", "JAN"].map((c) => `${c}.ilike."*${kw}*"`).join(",");
+    } },
+  { key: "kf3Maker", id: "kf3Maker", label: "メーカー", type: "maker",
+    apply: (q) => q,
+    ors: (v) => {
+      if (v === "all") return null;
+      const names = JSON.parse(v);
+      if (!names.length) return null;
+      const list = names.map((s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",");
+      return `採用_メーカー名.in.(${list})`;
+    } },
+  { key: "kf3Stock", id: "kf3Stock", label: "在庫数", type: "checks",
+    checks: [["在庫数_TC", "取引先"], ["在庫数_自社", "自社"]],
+    apply: (q) => q,
+    ors: (v) => (v === "all" ? null : v.split(",").map((c) => `${c}.gte.1`).join(",")) },
+  { key: "kf3Category", id: "kf3Category", label: "大ランキング名",
+    options: [["all", "全て"], ...KEEPA_CATEGORIES.map((c) => [c, c])],
+    apply: (q, v) => (v === "all" ? q : q.eq("大ランキング名", v)) },
+];
+
+// 新_売れ筋2タブで常にかける固定の条件（画面の絞り込み項目は無し）
+//   ・90日間でAmazon本体の在庫切れが1回以上（Amazon在庫切れ回数_90日が1以上）
+//   ・90日間で1回以上売れている（大ランキング下降回数_90日が1以上）
+//   ・今の新品最安値が「定価＋手数料16.5%＋送料＋梱包費200円」を超えている（DBの自動計算カラム 経費込み定価超え）
+//   ※「90日前より上昇」（今の新品最安値が90日前より高い）は一時的にオフ。戻すときは下の行のコメントを外す
+function applyKeepa3FixedFilters(q) {
+  return q.gte("Amazon在庫切れ回数_90日", 1)
+    .gte("大ランキング下降回数_90日", 1)
+    .eq("経費込み定価超え", true);
+    // .eq("90日前より上昇", true);
+}
+
+const KEEPA3_FILTER_HELP = {
+  kf3Keyword: "ASIN・商品名・メーカー・型番・JANで探す基本の検索",
+  kf3Maker: "メーカーを検索して、チェックで複数選んで絞る",
+  kf3Stock: "チェックしたところ（取引先・自社）のどれかに在庫がある商品だけ見たいとき",
+  kf3Category: "ジャンルを絞る",
+};
+function keepa3HelpMark(key) {
+  const help = KEEPA3_FILTER_HELP[key];
+  return help ? `<span class="keepa-help" tabindex="0" data-help="${escapeKeepa(help)}">?</span>` : "";
+}
+function keepa3FilterLabel(f) {
+  return `<span class="filter-label">${escapeKeepa(f.label)}${keepa3HelpMark(f.key)}</span>`;
+}
+
+const KEEPA3_FILTER_GROUPS = KEEPA3_FILTERS.filter((f) => f.range !== "end").map((f) => ({ key: f.key, label: f.label }));
+const KEEPA3_FILTER_CATEGORIES = [
+  ["基本", ["kf3Keyword", "kf3Maker", "kf3Category"]],
+  ["在庫", ["kf3Stock"]],
+];
+
+// 新_売れ筋2タブは項目を絞ったため、デフォルトは全項目を表示する（値は大ランキング名＝おもちゃのみ）
+const KEEPA3_DEFAULT_KEYS = ["kf3Keyword", "kf3Maker", "kf3Stock", "kf3Category"];
+const KEEPA3_DEFAULT_VALUES = { kf3Category: "おもちゃ" };
+// 売れ筋タブ用の固定フィルター（売価更新用など）は、新_売れ筋2タブには無い項目を使うため持たない
+const KEEPA3_PRESET_PATTERNS = {};
+const keepa3IsFixedPattern = (name) => name === KEEPA_DEFAULT_PATTERN || !!KEEPA3_PRESET_PATTERNS[name];
+
+const KEEPA3_PATTERN_STORAGE = "keepa3FilterPatterns_v1";
+function loadKeepa3PatternState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEEPA3_PATTERN_STORAGE) || "null");
+    if (s && s.patterns && typeof s.patterns === "object") return s;
+  } catch (e) { /* 読めなければ初期状態 */ }
+  return { patterns: {}, current: KEEPA_DEFAULT_PATTERN };
+}
+function saveKeepa3PatternState() {
+  try {
+    const toSave = keepa3PatternsLoaded ? { patterns: {}, current: keepa3PatternState.current } : keepa3PatternState;
+    localStorage.setItem(KEEPA3_PATTERN_STORAGE, JSON.stringify(toSave));
+  } catch (e) { /* 保存できない環境（プライベートモード等）でも動かす */ }
+  return true;
+}
+let keepa3PatternState = loadKeepa3PatternState();
+
+// ■保存したフィルターは売れ筋タブと同じDBテーブル（リサーチ_フィルター保存）を共有する
+let keepa3PatternsLoaded = false;
+async function loadKeepa3SavedPatterns() {
+  if (keepa3PatternsLoaded) return;
+  try {
+    const { data, error } = await supabaseClient.from(KEEPA_FILTER_TABLE).select("名前,項目,値");
+    if (error) throw error;
+    const db = {};
+    for (const r of data) db[r["名前"]] = { keys: r["項目"] || [], values: r["値"] || {} };
+    const moves = [];
+    for (const [name, p] of Object.entries(keepa3PatternState.patterns || {})) {
+      if (db[name] || keepa3IsFixedPattern(name)) continue;
+      const obj = Array.isArray(p) ? { keys: p, values: {} } : { keys: p.keys || [], values: p.values || {} };
+      db[name] = obj;
+      moves.push({ "名前": name, "項目": obj.keys, "値": obj.values });
+    }
+    if (moves.length) {
+      const { error: e2 } = await supabaseClient.from(KEEPA_FILTER_TABLE).upsert(moves);
+      if (e2) throw e2;
+    }
+    keepa3PatternState.patterns = db;
+    keepa3PatternsLoaded = true;
+    saveKeepa3PatternState();
+  } catch (e) {
+    console.error(e);
+    alert("保存したフィルターの読み込みに失敗しました: " + e.message);
+  }
+  if (!keepa3IsFixedPattern(keepa3PatternState.current) && !keepa3PatternState.patterns[keepa3PatternState.current]) {
+    keepa3PatternState.current = KEEPA_DEFAULT_PATTERN;
+  }
+  keepa3VisibleKeys = new Set(keepa3PatternKeys(keepa3PatternState.current));
+}
+async function saveKeepa3PatternToDb(name, p) {
+  const { error } = await supabaseClient.from(KEEPA_FILTER_TABLE)
+    .upsert({ "名前": name, "項目": p.keys, "値": p.values, "更新日時": new Date().toISOString() });
+  if (error) { alert("保存に失敗しました: " + error.message); return false; }
+  return true;
+}
+async function deleteKeepa3PatternFromDb(name) {
+  const { error } = await supabaseClient.from(KEEPA_FILTER_TABLE).delete().eq("名前", name);
+  if (error) { alert("削除に失敗しました: " + error.message); return false; }
+  return true;
+}
+function keepa3PatternKeys(name) {
+  const saved = keepa3PatternState.patterns[name];
+  const keys = name === KEEPA_DEFAULT_PATTERN ? KEEPA3_DEFAULT_KEYS
+    : KEEPA3_PRESET_PATTERNS[name] ? KEEPA3_PRESET_PATTERNS[name].keys
+    : Array.isArray(saved) ? saved : saved && saved.keys;
+  const valid = new Set(KEEPA3_FILTER_GROUPS.map((g) => g.key));
+  return (keys || KEEPA3_DEFAULT_KEYS).filter((k) => valid.has(k));
+}
+function keepa3PatternValues(name) {
+  if (name === KEEPA_DEFAULT_PATTERN) return KEEPA3_DEFAULT_VALUES;
+  if (KEEPA3_PRESET_PATTERNS[name]) return KEEPA3_PRESET_PATTERNS[name].values;
+  const saved = keepa3PatternState.patterns[name];
+  return saved && !Array.isArray(saved) && saved.values ? saved.values : null;
+}
+function keepa3PatternToSave(keys) {
+  const now = collectKeepa3Filters();
+  const values = {};
+  for (const f of KEEPA3_FILTERS) {
+    if (keys.includes(f.key) && now[f.id] && now[f.id] !== "all") values[f.id] = now[f.id];
+  }
+  return { keys, values };
+}
+if (!keepa3IsFixedPattern(keepa3PatternState.current) && !keepa3PatternState.patterns[keepa3PatternState.current]) {
+  keepa3PatternState.current = KEEPA_DEFAULT_PATTERN;
+}
+let keepa3VisibleKeys = new Set(keepa3PatternKeys(keepa3PatternState.current));
+const keepa3VisibleKeyList = () => KEEPA3_FILTER_GROUPS.map((g) => g.key).filter((k) => keepa3VisibleKeys.has(k));
+const keepa3PatternDirty = () =>
+  keepa3VisibleKeyList().join(",") !== keepa3PatternKeys(keepa3PatternState.current).join(",");
+
+function ensureKeepa3FilterModal() {
+  if (document.getElementById("keepa3FilterModal")) return;
+  const wrap = document.createElement("div");
+  wrap.className = "modal-overlay";
+  wrap.id = "keepa3FilterModal";
+  wrap.hidden = true;
+  wrap.innerHTML = `<div class="modal-box modal-box-wide">` +
+    `<button type="button" class="modal-close" id="keepa3FilterModalClose" aria-label="閉じる">×</button>` +
+    `<div class="modal-scroll" id="keepa3FilterModalBody"></div></div>`;
+  document.body.appendChild(wrap);
+  document.getElementById("keepa3FilterModalClose").addEventListener("click", () => { wrap.hidden = true; });
+  wrap.addEventListener("click", (e) => { if (e.target === wrap) wrap.hidden = true; });
+}
+
+let keepa3FmDraft = null;
+function resetKeepa3FmDraft() {
+  keepa3FmDraft = { pattern: keepa3PatternState.current, keys: new Set(keepa3VisibleKeys) };
+}
+const keepa3FmDraftKeyList = () => KEEPA3_FILTER_GROUPS.map((g) => g.key).filter((k) => keepa3FmDraft.keys.has(k));
+
+function renderKeepa3FilterModal(status = "") {
+  if (!keepa3FmDraft) resetKeepa3FmDraft();
+  const body = document.getElementById("keepa3FilterModalBody");
+  const cur = keepa3FmDraft.pattern;
+  const names = [KEEPA_DEFAULT_PATTERN, ...Object.keys(KEEPA3_PRESET_PATTERNS),
+    ...Object.keys(keepa3PatternState.patterns).filter((n) => !KEEPA3_PRESET_PATTERNS[n])];
+  const isFixed = keepa3IsFixedPattern(cur);
+  const dirty = keepa3FmDraftKeyList().join(",") !== keepa3PatternKeys(cur).join(",");
+  body.innerHTML =
+    `<h3 class="modal-product-title">フィルター設定</h3>` +
+    `<div class="keepa-fm-row"><label class="filter-field"><span class="filter-label">保存したフィルター</span>` +
+    `<select id="kfm2Pattern">${names.map((n) => `<option value="${escapeKeepa(n)}"${n === cur ? " selected" : ""}>` +
+      `${escapeKeepa(n)}</option>`).join("")}</select></label>` +
+    `<button type="button" class="detail-button" id="kfm2Delete"${isFixed ? " disabled" : ""}>このフィルターを削除</button></div>` +
+    `<p class="caption">チェックを入れた項目が絞り込み欄に表示されます。「送信」を押すと反映されます（保存しなくても今回だけ使えます）。` +
+    `保存すると、絞り込み欄に今入っている値（売れ筋ポイント・想定利益・メーカー等）も一緒に保存され、そのフィルターを選んで送信すると戻ります。</p>` +
+    `<div class="keepa-fm-row"><button type="button" class="detail-button" id="kfm2All">すべて選択</button>` +
+    `<button type="button" class="detail-button" id="kfm2None">すべて解除</button></div>` +
+    keepaGroupedChecksHtml(
+      KEEPA3_FILTER_GROUPS.map((g) => ({ value: g.key, label: g.label, checked: keepa3FmDraft.keys.has(g.key), help: keepa3HelpMark(g.key) })),
+      KEEPA3_FILTER_CATEGORIES.map(([t]) => t),
+      (key) => (KEEPA3_FILTER_CATEGORIES.find(([, keys]) => keys.includes(key)) || ["その他"])[0]) +
+    `<div class="keepa-fm-footer"><span class="keepa-fm-status">${escapeKeepa(status || (dirty ? "未保存の変更があります" : ""))}</span>` +
+    `<button type="button" class="detail-button" id="kfm2Save">上書き保存</button>` +
+    `<button type="button" class="detail-button" id="kfm2SaveAs">新しいフィルターとして保存</button>` +
+    `<button type="button" class="detail-button keepa-search-button" id="kfm2Submit">送信</button></div>`;
+
+  body.querySelectorAll(".keepa-fm-grid input[type=checkbox]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (cb.checked) keepa3FmDraft.keys.add(cb.value); else keepa3FmDraft.keys.delete(cb.value);
+      renderKeepa3FilterModal();
+    });
+  });
+  document.getElementById("kfm2All").addEventListener("click", () => {
+    keepa3FmDraft.keys = new Set(KEEPA3_FILTER_GROUPS.map((g) => g.key));
+    renderKeepa3FilterModal();
+  });
+  document.getElementById("kfm2None").addEventListener("click", () => {
+    keepa3FmDraft.keys = new Set();
+    renderKeepa3FilterModal();
+  });
+  document.getElementById("kfm2Pattern").addEventListener("change", (e) => {
+    keepa3FmDraft.pattern = e.target.value;
+    keepa3FmDraft.keys = new Set(keepa3PatternKeys(keepa3FmDraft.pattern));
+    keepa3FmDraft.picked = true;
+    renderKeepa3FilterModal();
+  });
+  document.getElementById("kfm2Save").addEventListener("click", async () => {
+    const name = keepa3FmDraft.pattern;
+    if (keepa3IsFixedPattern(name)) {
+      alert(`「${name}」は上書きできません。「新しいフィルターとして保存」をお使いください。`);
+      return;
+    }
+    if (!confirm(`「${name}」の絞り込み内容に変更を加えても良いですか？`)) return;
+    const p = keepa3PatternToSave(keepa3FmDraftKeyList());
+    if (!(await saveKeepa3PatternToDb(name, p))) return;
+    keepa3PatternState.patterns[name] = p;
+    renderKeepa3Filters();
+    renderKeepa3FilterModal("保存しました（「送信」で反映）");
+  });
+  document.getElementById("kfm2SaveAs").addEventListener("click", async () => {
+    const name = (prompt("新しいフィルターの名前を入力してください") || "").trim();
+    if (!name) return;
+    if (keepa3IsFixedPattern(name)) {
+      alert(`「${name}」という名前は使えません。`);
+      return;
+    }
+    if (keepa3PatternState.patterns[name] && !confirm(`「${name}」は既にあります。上書きしますか？`)) return;
+    const p = keepa3PatternToSave(keepa3FmDraftKeyList());
+    if (!(await saveKeepa3PatternToDb(name, p))) return;
+    keepa3PatternState.patterns[name] = p;
+    keepa3FmDraft.pattern = name;
+    renderKeepa3FilterModal("保存しました（「送信」で反映）");
+  });
+  document.getElementById("kfm2Delete").addEventListener("click", async () => {
+    const name = keepa3FmDraft.pattern;
+    if (keepa3IsFixedPattern(name) || !confirm(`「${name}」を削除しますか？`)) return;
+    if (!(await deleteKeepa3PatternFromDb(name))) return;
+    delete keepa3PatternState.patterns[name];
+    if (keepa3PatternState.current === name) keepa3PatternState.current = KEEPA_DEFAULT_PATTERN;
+    keepa3FmDraft.pattern = KEEPA_DEFAULT_PATTERN;
+    keepa3FmDraft.keys = new Set(KEEPA3_DEFAULT_KEYS);
+    saveKeepa3PatternState();
+    renderKeepa3Filters();
+    renderKeepa3FilterModal("削除しました");
+  });
+  document.getElementById("kfm2Submit").addEventListener("click", () => {
+    const changed = keepa3PatternState.current !== keepa3FmDraft.pattern || keepa3FmDraft.picked;
+    keepa3PatternState.current = keepa3FmDraft.pattern;
+    keepa3VisibleKeys = new Set(keepa3FmDraft.keys);
+    saveKeepa3PatternState();
+    renderKeepa3Filters();
+    if (changed) applyKeepa3PatternValues(keepa3PatternState.current);
+    document.getElementById("keepa3FilterModal").hidden = true;
+    document.getElementById("kf3Search").click();
+  });
+  body.querySelectorAll(".keepa-help").forEach((el) => {
+    el.addEventListener("click", (e) => { e.preventDefault(); el.focus(); });
+  });
+}
+
+// ■メーカー絞り込み（新_売れ筋2タブ用。一覧データ(keepaMakers)は売れ筋タブと共有し、選択状態だけ別に持つ）
+const keepa3MakerSelected = new Set();
+function keepa3MakerFieldHtml(f) {
+  return `<div class="filter-field keepa-maker-field">${keepa3FilterLabel(f)}` +
+    `<button type="button" class="keepa-maker-button" id="kf3MakerButton">全て</button>` +
+    `<input type="hidden" id="${f.id}" value="">` +
+    `<div class="keepa-maker-panel" id="kf3MakerPanel" hidden>` +
+    `<input type="text" class="keepa-maker-search" id="kf3MakerSearch" placeholder="メーカー名で検索">` +
+    `<div class="keepa-maker-actions"><span id="kf3MakerCount"></span>` +
+    `<button type="button" class="detail-button" id="kf3MakerClear">選択解除</button></div>` +
+    `<div class="keepa-maker-list" id="kf3MakerList">読み込み中...</div></div></div>`;
+}
+function syncKeepa3MakerSelected() {
+  if (!document.getElementById("kf3Maker")) return;
+  const names = [...keepa3MakerSelected];
+  document.getElementById("kf3Maker").value = names.length ? JSON.stringify(names) : "";
+  document.getElementById("kf3MakerButton").textContent =
+    names.length === 0 ? "全て" : names.length === 1 ? names[0] : `${names[0]} 他${names.length - 1}件`;
+  document.getElementById("kf3MakerCount").textContent = `${names.length}件選択中`;
+}
+function renderKeepa3MakerList() {
+  const box = document.getElementById("kf3MakerList");
+  if (!keepaMakers || !box) return;
+  const kw = document.getElementById("kf3MakerSearch").value.trim().toLowerCase();
+  const selected = keepaMakers.filter((m) => keepa3MakerSelected.has(m["メーカー名"]));
+  const hits = keepaMakers.filter((m) => !keepa3MakerSelected.has(m["メーカー名"]) &&
+    (!kw || m["メーカー名"].toLowerCase().includes(kw)));
+  const shown = [...selected, ...hits.slice(0, KEEPA_MAKER_MAX_SHOW)];
+  const more = hits.length - Math.min(hits.length, KEEPA_MAKER_MAX_SHOW);
+  box.innerHTML = shown.map((m, i) => {
+    const name = escapeKeepa(m["メーカー名"]);
+    const checked = keepa3MakerSelected.has(m["メーカー名"]) ? " checked" : "";
+    return `<label class="keepa-maker-item"><input type="checkbox" data-i="${i}"${checked}>` +
+      `<span>${name}</span><span class="keepa-maker-num">${m["件数"].toLocaleString()}</span></label>`;
+  }).join("") + (shown.length ? "" : `<div class="keepa-maker-note">該当するメーカーがありません</div>`)
+    + (more > 0 ? `<div class="keepa-maker-note">ほか${more.toLocaleString()}件（検索で絞ってください）</div>` : "");
+  box.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const name = shown[Number(cb.dataset.i)]["メーカー名"];
+      if (cb.checked) {
+        if (keepa3MakerSelected.size >= KEEPA_MAKER_MAX_SELECT) {
+          cb.checked = false;
+          alert(`メーカーは${KEEPA_MAKER_MAX_SELECT}件まで選べます`);
+          return;
+        }
+        keepa3MakerSelected.add(name);
+      } else {
+        keepa3MakerSelected.delete(name);
+      }
+      syncKeepa3MakerSelected();
+    });
+  });
+}
+document.addEventListener("click", (e) => {
+  const panel = document.getElementById("kf3MakerPanel");
+  if (panel && !panel.hidden && !e.target.closest(".keepa-maker-field")) panel.hidden = true;
+});
+function wireKeepa3Maker() {
+  const panel = document.getElementById("kf3MakerPanel");
+  if (!panel) return;
+  document.getElementById("kf3MakerButton").addEventListener("click", async () => {
+    panel.hidden = !panel.hidden;
+    if (panel.hidden) return;
+    if (keepaMakers) { renderKeepa3MakerList(); return; }
+    try {
+      await loadKeepaMakers();
+      renderKeepa3MakerList();
+    } catch (e) {
+      document.getElementById("kf3MakerList").textContent = "メーカー一覧の読み込みに失敗しました: " + e.message;
+      console.error(e);
+    }
+  });
+  document.getElementById("kf3MakerSearch").addEventListener("input", renderKeepa3MakerList);
+  document.getElementById("kf3MakerClear").addEventListener("click", () => {
+    keepa3MakerSelected.clear();
+    syncKeepa3MakerSelected();
+    renderKeepa3MakerList();
+  });
+  syncKeepa3MakerSelected();
+}
+
+let keepa3AppliedFilters = {};
+let keepa3FiltersRendered = false;
+
+function applyKeepa3PatternValues(name) {
+  const values = keepa3PatternValues(name);
+  if (!values) return false;
+  for (const f of KEEPA3_FILTERS) {
+    const el = document.getElementById(f.id);
+    if (!el || f.type === "maker") continue;
+    el.value = values[f.id] ?? (f.type === "text" || f.type === "checks" ? "" : "all");
+    if (f.type === "checks") {
+      const on = new Set(el.value.split(","));
+      document.querySelectorAll(`input[data-for="${f.id}"]`).forEach((cb) => { cb.checked = on.has(cb.value); });
+    }
+  }
+  syncKeepa3CustomFields();
+  keepa3MakerSelected.clear();
+  try {
+    for (const n of JSON.parse(values.kf3Maker || "[]")) keepa3MakerSelected.add(n);
+  } catch (e) { /* 読めなければ選択なし */ }
+  syncKeepa3MakerSelected();
+  if (keepaMakers) renderKeepa3MakerList();
+  return true;
+}
+
+function collectKeepa3Filters() {
+  const applied = {};
+  for (const f of KEEPA3_FILTERS) {
+    const el = document.getElementById(f.id);
+    if (!el) continue;
+    const v = el.value.trim();
+    applied[f.id] = v === "" ? "all" : v;
+  }
+  return applied;
+}
+
+function renderKeepa3Filters() {
+  keepa3FiltersRendered = true;
+  const row = document.getElementById("keepa3FilterRow");
+  const prev = {};
+  for (const f of KEEPA3_FILTERS) {
+    const el = document.getElementById(f.id);
+    if (el) prev[f.id] = el.value;
+  }
+  const prevPageSize = document.getElementById("kf3PageSize")?.value;
+  if (!keepa3VisibleKeys.has("kf3Maker")) keepa3MakerSelected.clear();
+
+  let html = `<div class="filter-field keepa-settings-field">` +
+    `<button type="button" class="detail-button keepa-settings-button" id="kf3Settings">フィルター設定</button>` +
+    `<span class="keepa-pattern-name">${escapeKeepa(keepa3PatternState.current)}${keepa3PatternDirty() ? "＊" : ""}</span></div>`;
+  for (const f of KEEPA3_FILTERS) {
+    if (!keepa3VisibleKeys.has(f.key)) continue;
+    if (f.type === "text") {
+      html += `<label class="filter-field">${keepa3FilterLabel(f)}` +
+        `<input type="text" class="keepa-text-input" id="${f.id}" placeholder="${escapeKeepa(f.placeholder || "")}"></label>`;
+      continue;
+    }
+    if (f.type === "checks") {
+      html += `<div class="filter-field">${keepa3FilterLabel(f)}<input type="hidden" id="${f.id}" value="">` +
+        f.checks.map(([v, t]) => `<label class="keepa-check"><input type="checkbox" data-for="${f.id}" value="${escapeKeepa(v)}">` +
+          `${escapeKeepa(t)}</label>`).join("") + `</div>`;
+      continue;
+    }
+    if (f.type === "maker") {
+      html += keepa3MakerFieldHtml(f);
+      continue;
+    }
+    const optionHtml = f.options.map(([v, t]) => `<option value="${escapeKeepa(v)}">${escapeKeepa(t)}</option>`).join("");
+    const select = f.custom
+      ? `<select id="${f.id}Sel" data-custom-for="${f.id}">${optionHtml}<option value="custom">その他</option></select>` +
+        `<input type="number" id="${f.id}Num" data-custom-for="${f.id}" min="0" step="1" placeholder="数字" style="width:5em" hidden>` +
+        `<input type="hidden" id="${f.id}" value="all">`
+      : `<select id="${f.id}">${optionHtml}</select>`;
+    if (f.range === "start") {
+      html += `<div class="filter-field">${keepa3FilterLabel(f)}${select}`;
+    } else if (f.range === "end") {
+      html += `<span>〜</span>${select}</div>`;
+    } else {
+      html += `<label class="filter-field">${keepa3FilterLabel(f)}${select}</label>`;
+    }
+  }
+  html += `<label class="filter-field"><span class="filter-label">表示件数</span><select id="kf3PageSize">${KEEPA_PAGE_SIZES
+    .map((n) => `<option value="${n}"${n === keepa3PageSize ? " selected" : ""}>${n}件</option>`).join("")}</select></label>`;
+  html += `<button type="button" class="detail-button keepa-search-button" id="kf3Search">検索</button>`;
+  html += `<button type="button" class="detail-button" id="kf3Reset">リセット</button>`;
+  html += `<button type="button" class="detail-button" id="kf3SortClear">並び替え解除</button>`;
+  html += `<button type="button" class="detail-button" id="kf3Download">txtダウンロード</button>`;
+  row.innerHTML = html;
+
+  for (const f of KEEPA3_FILTERS) {
+    const el = document.getElementById(f.id);
+    if (!el || prev[f.id] === undefined || f.type === "maker") continue;
+    el.value = prev[f.id];
+    if (f.type === "checks") {
+      const on = new Set(prev[f.id].split(","));
+      row.querySelectorAll(`input[data-for="${f.id}"]`).forEach((cb) => { cb.checked = on.has(cb.value); });
+    }
+  }
+  if (prevPageSize) document.getElementById("kf3PageSize").value = prevPageSize;
+  syncKeepa3CustomFields();
+  row.querySelectorAll("[data-custom-for]").forEach((el) => {
+    el.addEventListener("input", () => {
+      const id = el.dataset.customFor;
+      const sel = document.getElementById(id + "Sel");
+      const num = document.getElementById(id + "Num");
+      const custom = sel.value === "custom";
+      num.hidden = !custom;
+      const n = num.value.trim();
+      document.getElementById(id).value = custom ? (/^\d+$/.test(n) ? n : "all") : sel.value;
+      if (custom && el === sel) num.focus();
+    });
+  });
+  row.querySelectorAll("input[type=number][data-custom-for]").forEach((el) => {
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("kf3Search").click(); });
+  });
+
+  document.getElementById("kf3Settings").addEventListener("click", () => {
+    ensureKeepa3FilterModal();
+    resetKeepa3FmDraft();
+    renderKeepa3FilterModal();
+    document.getElementById("keepa3FilterModal").hidden = false;
+  });
+  document.getElementById("kf3SortClear").addEventListener("click", () => {
+    if (keepa3SortIsDefault()) return;
+    keepa3Sorts = KEEPA_DEFAULT_SORTS.map((s) => ({ ...s }));
+    loadKeepa3Page(1);
+  });
+  document.getElementById("kf3Download").addEventListener("click", (e) => downloadKeepa3Txt(e.currentTarget));
+  wireKeepa3Maker();
+  row.querySelectorAll("input[type=checkbox][data-for]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const id = cb.dataset.for;
+      document.getElementById(id).value = [...row.querySelectorAll(`input[data-for="${id}"]:checked`)]
+        .map((x) => x.value).join(",");
+    });
+  });
+  const runSearch = () => {
+    keepa3AppliedFilters = collectKeepa3Filters();
+    keepa3PageSize = Number(document.getElementById("kf3PageSize").value);
+    loadKeepa3Page(1);
+  };
+  document.getElementById("kf3Search").addEventListener("click", runSearch);
+  row.querySelectorAll(".keepa-text-input").forEach((el) => {
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
+  });
+  row.querySelectorAll(".keepa-help").forEach((el) => {
+    el.addEventListener("click", (e) => { e.preventDefault(); el.focus(); });
+  });
+  document.getElementById("kf3Reset").addEventListener("click", () => {
+    for (const f of KEEPA3_FILTERS) {
+      const el = document.getElementById(f.id);
+      if (!el || f.type === "maker") continue;
+      el.value = f.type === "text" || f.type === "checks" ? "" : "all";
+    }
+    row.querySelectorAll("input[type=checkbox][data-for]").forEach((cb) => { cb.checked = false; });
+    syncKeepa3CustomFields();
+    keepa3MakerSelected.clear();
+    syncKeepa3MakerSelected();
+    if (keepaMakers) renderKeepa3MakerList();
+    document.getElementById("kf3PageSize").value = String(KEEPA_DEFAULT_PAGE_SIZE);
+  });
+}
+
+function applyKeepa3Filters(q) {
+  q = applyKeepa3FixedFilters(q);
+  const orGroups = [];
+  for (const f of KEEPA3_FILTERS) {
+    const v = keepa3AppliedFilters[f.id] || "all";
+    q = f.apply(q, v);
+    const o = f.ors ? f.ors(v) : null;
+    if (o) orGroups.push(o);
+  }
+  if (orGroups.length === 1) q = q.or(orGroups[0]);
+  else if (orGroups.length > 1) q = q.or(`and(${orGroups.map((g) => `or(${g})`).join(",")})`);
+  return q;
+}
+
+let keepa3LoadSeq = 0;
+let keepa3CountKey = null;
+let keepa3ShownCount = 0;
+
+function keepa3CaptionText(from) {
+  const range = `${(from + 1).toLocaleString()}〜${(from + keepa3ShownCount).toLocaleString()}件目（${keepa3SortLabel()}）`;
+  if (keepa3Total === undefined) return `件数を数えています… ${range}`;
+  if (keepa3Total === null) return `件数を数えきれませんでした（条件を絞ると表示されます） ${range}`;
+  return `全${keepa3Total.toLocaleString()}件中 ${range}`;
+}
+
+async function loadKeepa3Page(page) {
+  const seq = ++keepa3LoadSeq;
+  const isLatest = () => seq === keepa3LoadSeq;
+  const caption = document.getElementById("keepa3ListCaption");
+  caption.textContent = "読み込み中...";
+  if (!keepa3FiltersRendered) {
+    await loadKeepa3SavedPatterns();
+    renderKeepa3Filters();
+    if (applyKeepa3PatternValues(keepa3PatternState.current)) keepa3AppliedFilters = collectKeepa3Filters();
+  }
+  if (!isLatest()) return;
+  const from = (page - 1) * keepa3PageSize;
+  const countKey = JSON.stringify(keepa3AppliedFilters);
+  let countPromise = null;
+  if (countKey !== keepa3CountKey) {
+    keepa3CountKey = countKey;
+    keepa3Total = undefined;
+    const cq = applyKeepa3Filters(supabaseClient.from("keepa情報_在庫込み").select("ASIN", { count: "exact", head: true }));
+    countPromise = cq.then(({ count, error }) => {
+      if (keepa3CountKey !== countKey) return;
+      if (error) { console.error(error); keepa3Total = null; }
+      else keepa3Total = count ?? 0;
+    });
+  }
+  try {
+    let q = supabaseClient
+      .from("keepa情報_在庫込み")
+      .select([...KEEPA_COLUMNS, "在庫数_自社", "在庫数_TC", "割引率"].join(","));
+    q = applyKeepa3Filters(q);
+    for (const s of keepa3Sorts) q = q.order(keepaSortDbCol(s.col), { ascending: s.asc, nullsFirst: false });
+    const { data, error } = await q
+      .order("ASIN")
+      .range(from, from + keepa3PageSize - 1);
+    if (!isLatest()) return;
+    if (error) throw error;
+    keepa3Page = page;
+    keepa3ShownCount = data.length;
+    keepa3Loaded = true;
+    renderKeepa3Table(data);
+    renderKeepa3Pagers();
+    caption.textContent = !data.length && page === 1 ? "データがありません" : keepa3CaptionText(from);
+  } catch (e) {
+    caption.textContent = "読み込みに失敗しました: " + e.message;
+    console.error(e);
+    return;
+  }
+  if (countPromise) {
+    await countPromise;
+    if (!isLatest() || !keepa3ShownCount) return;
+    renderKeepa3Pagers();
+    caption.textContent = keepa3CaptionText(from);
+  }
+}
+
+async function downloadKeepa3Txt(btn) {
+  if (!keepa3Loaded) { alert("先に検索して一覧を表示してください。"); return; }
+  if (!keepa3ShownCount && keepa3Page === 1) { alert("ダウンロードする商品がありません。"); return; }
+  const known = typeof keepa3Total === "number";
+  if ((!known || keepa3Total > KEEPA_TXT_CONFIRM_OVER) &&
+      !confirm(`${known ? keepa3Total.toLocaleString() + "件あります" : "件数が多い可能性があります"}。取得に時間がかかりますが、ダウンロードしますか？`)) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  const cell = (v) => (v == null ? "" : String(v).replace(/[\t\r\n]+/g, " ").trim());
+  const lines = [["商品名", "JAN", "個数", "メーカー名", "定価"].join("\t")];
+  try {
+    for (let from = 0; ; from += 1000) {
+      btn.textContent = `取得中 ${from.toLocaleString()}${known ? "/" + keepa3Total.toLocaleString() : "件"}`;
+      let q = supabaseClient.from("keepa情報_在庫込み").select("ASIN,タイトル,JAN,採用_メーカー名,採用_定価");
+      q = applyKeepa3Filters(q);
+      for (const s of keepa3Sorts) q = q.order(keepaSortDbCol(s.col), { ascending: s.asc, nullsFirst: false });
+      const { data, error } = await q.order("ASIN").range(from, from + 999);
+      if (error) throw error;
+      for (const r of data) {
+        const jan = (String(r["JAN"] || "").match(/\d{8,14}/) || [""])[0];
+        lines.push([cell(r["タイトル"]), jan, "0", cell(r["採用_メーカー名"]), cell(r["採用_定価"])].join("\t"));
+      }
+      if (data.length < 1000) break;
+    }
+    const now = new Date(Date.now() + 9 * 3600 * 1000).toISOString();
+    const name = `新_売れ筋2_${now.slice(0, 10).replace(/-/g, "")}_${now.slice(11, 16).replace(":", "")}.txt`;
+    const blob = new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (e) {
+    alert("ダウンロードに失敗しました: " + e.message);
+    console.error(e);
+  } finally {
+    btn.textContent = label;
+    btn.disabled = false;
+  }
+}
+
+let keepa3Rows = [];
+
+let keepa3DetailWired = false;
+function wireKeepa3Detail() {
+  if (keepa3DetailWired) return;
+  keepa3DetailWired = true;
+  document.getElementById("keepa3HeadRow").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-col]");
+    if (!b) return;
+    const before = JSON.stringify(keepa3Sorts);
+    toggleKeepa3Sort(b.dataset.col, b.dataset.asc === "1");
+    if (JSON.stringify(keepa3Sorts) !== before) loadKeepa3Page(1);
+  });
+  document.getElementById("keepa3ListBody").addEventListener("click", (e) => {
+    if (e.target.closest("a")) return;
+    const tr = e.target.closest("tr[data-idx]");
+    if (tr) showKeepaDetailModal(keepa3Rows[Number(tr.dataset.idx)]);
+  });
+}
+
+function renderKeepa3Table(rows) {
+  keepa3Rows = rows;
+  wireKeepa3Detail();
+  const head = document.getElementById("keepa3HeadRow");
+  const NUMS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯";
+  const displayCols = keepa3DisplayColumnList();
+  head.innerHTML = displayCols.map((c) => {
+    const col = escapeKeepa(c);
+    const i = keepa3Sorts.findIndex((s) => s.col === c);
+    const btn = (asc, mark, tip) => {
+      const on = i >= 0 && keepa3Sorts[i].asc === asc ? " is-active" : "";
+      return `<button type="button" class="keepa-sort-btn${on}" data-col="${col}" data-asc="${asc ? 1 : 0}" title="${tip}">${mark}</button>`;
+    };
+    const num = i >= 0 ? `<span class="keepa-sort-num" title="並び替えの優先順位">${NUMS[i]}</span>` : "";
+    const short = KEEPA_SHORT_LABELS[c];
+    const name = short ? `<span title="${col}">${escapeKeepa(short)}</span>` : col;
+    return `<th><span class="keepa-th">${name}${num}<span class="keepa-sort-btns">` +
+      `${btn(true, "▲", "昇順（小さい順）：並び替えに追加。もう一度押すと外す")}` +
+      `${btn(false, "▼", "降順（大きい順）：並び替えに追加。もう一度押すと外す")}</span></span></th>`;
+  }).join("");
+  document.getElementById("keepa3ListBody").innerHTML = rows.map((r, idx) => {
+    const tds = displayCols.map((c) => {
+      const text = escapeKeepa(keepaCellText(c, keepaValue(r, c)));
+      let cls = KEEPA_LONG_COLUMNS.has(c) ? "keepa-long" : KEEPA_TEXT_COLUMNS.has(c) ? "keepa-text" : "";
+      if ((c === "想定利益" || c === "買い時利益") && r[c] < 0) cls += " keepa-minus";
+      const title = KEEPA_LONG_COLUMNS.has(c) && text ? ` title="${text}"` : "";
+      if (c === "タイトル" && r["ASIN"]) {
+        const full = keepaCellText(c, r[c]);
+        const short = full.length > 8 ? full.slice(0, 8) + "…" : full;
+        return `<td class="${cls}"${title}>${keepaAmazonLink(r["ASIN"], escapeKeepa(short) || escapeKeepa(r["ASIN"]))}</td>`;
+      }
+      return `<td class="${cls}"${title}>${text}</td>`;
+    }).join("");
+    return `<tr class="row-clickable" data-idx="${idx}">${tds}</tr>`;
+  }).join("");
+  document.querySelector("#keepa3TabView .keepa-table-wrap").scrollTop = 0;
+}
+
+function renderKeepa3Pagers() {
+  const last = typeof keepa3Total === "number"
+    ? Math.max(1, Math.ceil(keepa3Total / keepa3PageSize))
+    : keepa3Page + (keepa3ShownCount >= keepa3PageSize ? 1 : 0);
+  for (const id of ["keepa3PagerTop", "keepa3PagerBottom"]) {
+    const el = document.getElementById(id);
+    el.innerHTML = `
+      <button type="button" class="detail-button" data-go="1" ${keepa3Page <= 1 ? "disabled" : ""}>最初</button>
+      <button type="button" class="detail-button" data-go="${keepa3Page - 1}" ${keepa3Page <= 1 ? "disabled" : ""}>前へ</button>
+      <span><input type="number" min="1" max="${last}" value="${keepa3Page}"> / ${last.toLocaleString()} ページ</span>
+      <button type="button" class="detail-button" data-go="${keepa3Page + 1}" ${keepa3Page >= last ? "disabled" : ""}>次へ</button>
+      <button type="button" class="detail-button" data-go="${last}" ${keepa3Page >= last ? "disabled" : ""}>最後</button>`;
+    el.querySelectorAll("button[data-go]").forEach((b) => {
+      b.addEventListener("click", () => loadKeepa3Page(Number(b.dataset.go)));
+    });
+    el.querySelector("input").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const p = Math.min(last, Math.max(1, parseInt(e.target.value, 10) || 1));
+      loadKeepa3Page(p);
+    });
+  }
+}
+
 // チェックボックス付きプルダウン（仕入先・表示タイプ共通）の開閉とチェック変更を配線する
 function wireCheckboxDropdown({ dropdownId, triggerId, panelId, onChange }) {
   const dropdown = document.getElementById(dropdownId);
@@ -4648,6 +5576,7 @@ supabaseClient.auth.onAuthStateChange((event) => {
     dashboardLoaded = false;
     keepaLoaded = false;  // 売れ筋タブも次回ログイン後に読み込み直す
     keepa2Loaded = false;  // 新_売れ筋タブも同様
+    keepa3Loaded = false;  // 新_売れ筋2タブも同様
     showLoginScreen();
   }
 });

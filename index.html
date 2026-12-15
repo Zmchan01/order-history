@@ -3570,30 +3570,25 @@ const KEEPA2_FILTERS = [
   { key: "kf2Category", id: "kf2Category", label: "大ランキング名",
     options: [["all", "全て"], ...KEEPA_CATEGORIES.map((c) => [c, c])],
     apply: (q, v) => (v === "all" ? q : q.eq("大ランキング名", v)) },
-  // 新_売れ筋タブ独自の条件（Keepaから取得した値で絞る）
-  // 90日間でAmazon本体の在庫切れが1回以上起きている商品（Amazon在庫切れ回数_90日が1以上）
-  { key: "kf2Oos90Count", id: "kf2Oos90Count", label: "在庫切れ(90日)", options: [["all", "全て"], ["yes", "1回以上あり"]],
-    apply: (q, v) => (v === "yes" ? q.gte("Amazon在庫切れ回数_90日", 1) : q) },
-  // 90日間で1回以上売れている商品（大ランキング下降回数_90日が1以上）
-  { key: "kf2Sold90", id: "kf2Sold90", label: "売れた実績(90日)", options: [["all", "全て"], ["yes", "1回以上あり"]],
-    apply: (q, v) => (v === "yes" ? q.gte("大ランキング下降回数_90日", 1) : q) },
-  // 今の新品最安値が「定価＋手数料＋送料」を超えている商品（DBの自動計算カラム 経費込み定価超え）
-  { key: "kf2OverCost", id: "kf2OverCost", label: "経費込み定価超え", options: [["all", "全て"], ["yes", "超えているもののみ"]],
-    apply: (q, v) => (v === "yes" ? q.eq("経費込み定価超え", true) : q) },
-  // 今の新品最安値が90日前より上がっている商品（DBの自動計算カラム 90日前より上昇）
-  { key: "kf2Up90", id: "kf2Up90", label: "90日前より上昇", options: [["all", "全て"], ["yes", "上昇しているもののみ"]],
-    apply: (q, v) => (v === "yes" ? q.eq("90日前より上昇", true) : q) },
 ];
+
+// 新_売れ筋タブで常にかける固定の条件（画面の絞り込み項目は無し）
+//   ・90日間でAmazon本体の在庫切れが1回以上（Amazon在庫切れ回数_90日が1以上）
+//   ・90日間で1回以上売れている（大ランキング下降回数_90日が1以上）
+//   ・今の新品最安値が「定価＋手数料16.5%＋送料＋梱包費200円」を超えている（DBの自動計算カラム 経費込み定価超え）
+//   ・今の新品最安値が90日前より上がっている（DBの自動計算カラム 90日前より上昇）
+function applyKeepa2FixedFilters(q) {
+  return q.gte("Amazon在庫切れ回数_90日", 1)
+    .gte("大ランキング下降回数_90日", 1)
+    .eq("経費込み定価超え", true)
+    .eq("90日前より上昇", true);
+}
 
 const KEEPA2_FILTER_HELP = {
   kf2Keyword: "ASIN・商品名・メーカー・型番・JANで探す基本の検索",
   kf2Maker: "メーカーを検索して、チェックで複数選んで絞る",
   kf2Stock: "チェックしたところ（取引先・自社）のどれかに在庫がある商品だけ見たいとき",
   kf2Category: "ジャンルを絞る",
-  kf2Oos90Count: "90日間でAmazon本体の在庫切れが1回以上起きている商品（Amazon在庫切れ回数_90日）",
-  kf2Sold90: "90日間で1回以上売れている商品（大ランキング下降回数_90日）",
-  kf2OverCost: "今の新品最安値が「定価（税込）＋手数料16.5%＋配送料金」を超えている商品",
-  kf2Up90: "今の新品最安値が90日前の新品最安値より高い商品（90日前の値は取得のたびに順次入る）",
 };
 function keepa2HelpMark(key) {
   const help = KEEPA2_FILTER_HELP[key];
@@ -3607,13 +3602,10 @@ const KEEPA2_FILTER_GROUPS = KEEPA2_FILTERS.filter((f) => f.range !== "end").map
 const KEEPA2_FILTER_CATEGORIES = [
   ["基本", ["kf2Keyword", "kf2Maker", "kf2Category"]],
   ["在庫", ["kf2Stock"]],
-  ["売れ行き・在庫切れ", ["kf2Oos90Count", "kf2Sold90"]],
-  ["価格", ["kf2OverCost", "kf2Up90"]],
 ];
 
 // 新_売れ筋タブは項目を絞ったため、デフォルトは全項目を表示する（値は大ランキング名＝おもちゃのみ）
-const KEEPA2_DEFAULT_KEYS = ["kf2Keyword", "kf2Maker", "kf2Stock", "kf2Category", "kf2Oos90Count", "kf2Sold90",
-  "kf2OverCost", "kf2Up90"];
+const KEEPA2_DEFAULT_KEYS = ["kf2Keyword", "kf2Maker", "kf2Stock", "kf2Category"];
 const KEEPA2_DEFAULT_VALUES = { kf2Category: "おもちゃ" };
 // 売れ筋タブ用の固定フィルター（売価更新用など）は、新_売れ筋タブには無い項目を使うため持たない
 const KEEPA2_PRESET_PATTERNS = {};
@@ -4075,6 +4067,7 @@ function renderKeepa2Filters() {
 }
 
 function applyKeepa2Filters(q) {
+  q = applyKeepa2FixedFilters(q);
   const orGroups = [];
   for (const f of KEEPA2_FILTERS) {
     const v = keepa2AppliedFilters[f.id] || "all";

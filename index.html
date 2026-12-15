@@ -4498,6 +4498,8 @@ const KEEPA3_FILTERS = [
   { key: "kf3Category", id: "kf3Category", label: "大ランキング名",
     options: [["all", "全て"], ...KEEPA_CATEGORIES.map((c) => [c, c])],
     apply: (q, v) => (v === "all" ? q : q.eq("大ランキング名", v)) },
+  // 想定利益の範囲（下限〜上限。選択肢は売れ筋タブと同じ）
+  ...rangeFilters("kf3Profit", "想定利益", "想定利益", PROFIT_STEPS, (n) => `${n.toLocaleString()}円`),
 ];
 
 // 新_売れ筋2タブで常にかける固定の条件（画面の絞り込み項目は無し）
@@ -4517,6 +4519,7 @@ const KEEPA3_FILTER_HELP = {
   kf3Maker: "メーカーを検索して、チェックで複数選んで絞る",
   kf3Stock: "チェックしたところ（取引先・自社）のどれかに在庫がある商品だけ見たいとき",
   kf3Category: "ジャンルを絞る",
+  kf3Profit: "想定利益（今の新品最安値−手数料16.5%−送料−梱包費200円−定価）の範囲で絞る",
 };
 function keepa3HelpMark(key) {
   const help = KEEPA3_FILTER_HELP[key];
@@ -4530,10 +4533,11 @@ const KEEPA3_FILTER_GROUPS = KEEPA3_FILTERS.filter((f) => f.range !== "end").map
 const KEEPA3_FILTER_CATEGORIES = [
   ["基本", ["kf3Keyword", "kf3Maker", "kf3Category"]],
   ["在庫", ["kf3Stock"]],
+  ["利益", ["kf3Profit"]],
 ];
 
 // 新_売れ筋2タブは項目を絞ったため、デフォルトは全項目を表示する（値は大ランキング名＝おもちゃのみ）
-const KEEPA3_DEFAULT_KEYS = ["kf3Keyword", "kf3Maker", "kf3Stock", "kf3Category"];
+const KEEPA3_DEFAULT_KEYS = ["kf3Keyword", "kf3Maker", "kf3Stock", "kf3Category", "kf3Profit"];
 const KEEPA3_DEFAULT_VALUES = { kf3Category: "おもちゃ" };
 // 売れ筋タブ用の固定フィルター（売価更新用など）は、新_売れ筋2タブには無い項目を使うため持たない
 const KEEPA3_PRESET_PATTERNS = {};

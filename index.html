@@ -4503,16 +4503,11 @@ const KEEPA3_FILTERS = [
 ];
 
 // 新_売れ筋2タブで常にかける固定の条件（画面の絞り込み項目は無し）
-//   ・90日間でAmazon本体の在庫切れが1回以上（Amazon在庫切れ回数_90日が1以上）
-//   ・90日間で1回以上売れている（大ランキング下降回数_90日が1以上）
-//   ・今の新品最安値が「定価＋手数料16.5%＋送料＋梱包費200円」を超えている（DBの自動計算カラム 経費込み定価超え）
-//   ※「90日前より上昇」（今の新品最安値が90日前より高い）は一時的にオフ。戻すときは下の行のコメントを外す
-function applyKeepa3FixedFilters(q) {
-  return q.gte("Amazon在庫切れ回数_90日", 1)
-    .gte("大ランキング下降回数_90日", 1)
-    .eq("経費込み定価超え", true);
-    // .eq("90日前より上昇", true);
-}
+//   ・keepa情報 の 90日フラグ が 空白 か 0 の商品だけ表示する（1の商品は除く）
+//     90日フラグは D:\Keepa_情報取得\keepa情報_90日フラグ一括.py で付ける
+//     （在庫切れなし・90日未販売・90日平均が定価割れ・7日平均が参考価格以下 → 1、7日平均が無い → 0）
+//   「どれか」条件なので、他の絞り込みの「どれか」条件と一緒に applyKeepa3Filters でまとめてかける
+const KEEPA3_FIXED_OR = "90日フラグ.is.null,90日フラグ.eq.0";
 
 const KEEPA3_FILTER_HELP = {
   kf3Keyword: "ASIN・商品名・メーカー・型番・JANで探す基本の検索",
@@ -4999,8 +4994,7 @@ function renderKeepa3Filters() {
 }
 
 function applyKeepa3Filters(q) {
-  q = applyKeepa3FixedFilters(q);
-  const orGroups = [];
+  const orGroups = [KEEPA3_FIXED_OR];
   for (const f of KEEPA3_FILTERS) {
     const v = keepa3AppliedFilters[f.id] || "all";
     q = f.apply(q, v);
@@ -5016,11 +5010,27 @@ let keepa3LoadSeq = 0;
 let keepa3CountKey = null;
 let keepa3ShownCount = 0;
 
+// keepa情報の全件数（条件なし）。最初の1回だけ数えて使い回す（DBの負担を減らすため）
+let keepa3TableTotal = undefined;
+let keepa3TableTotalPromise = null;
+function loadKeepa3TableTotal() {
+  if (!keepa3TableTotalPromise) {
+    keepa3TableTotalPromise = supabaseClient.from("keepa情報_在庫込み").select("ASIN", { count: "exact", head: true })
+      .then(({ count, error }) => {
+        if (error) { console.error(error); keepa3TableTotal = null; keepa3TableTotalPromise = null; }
+        else keepa3TableTotal = count ?? 0;
+      });
+  }
+  return keepa3TableTotalPromise;
+}
+
+// 例：keepa情報 全67,031件中 該当1,807件 ／ 1〜100件目を表示中（並び替え）
 function keepa3CaptionText(from) {
-  const range = `${(from + 1).toLocaleString()}〜${(from + keepa3ShownCount).toLocaleString()}件目（${keepa3SortLabel()}）`;
-  if (keepa3Total === undefined) return `件数を数えています… ${range}`;
-  if (keepa3Total === null) return `件数を数えきれませんでした（条件を絞ると表示されます） ${range}`;
-  return `全${keepa3Total.toLocaleString()}件中 ${range}`;
+  const table = typeof keepa3TableTotal === "number" ? `keepa情報 全${keepa3TableTotal.toLocaleString()}件中 ` : "";
+  const range = `${(from + 1).toLocaleString()}〜${(from + keepa3ShownCount).toLocaleString()}件目を表示中（${keepa3SortLabel()}）`;
+  if (keepa3Total === undefined) return `${table}該当件数を数えています… ／ ${range}`;
+  if (keepa3Total === null) return `${table}該当件数を数えきれませんでした ／ ${range}`;
+  return `${table}該当${keepa3Total.toLocaleString()}件 ／ ${range}`;
 }
 
 async function loadKeepa3Page(page) {
@@ -5069,10 +5079,12 @@ async function loadKeepa3Page(page) {
     console.error(e);
     return;
   }
-  if (countPromise) {
-    await countPromise;
+  // 該当件数・keepa情報の全件数を数え終わったら、件数表示を更新する
+  const tablePromise = keepa3TableTotal === undefined ? loadKeepa3TableTotal() : null;
+  if (countPromise || tablePromise) {
+    await Promise.all([countPromise, tablePromise]);
     if (!isLatest() || !keepa3ShownCount) return;
-    renderKeepa3Pagers();
+    if (countPromise) renderKeepa3Pagers();
     caption.textContent = keepa3CaptionText(from);
   }
 }

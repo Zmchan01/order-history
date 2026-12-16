@@ -5010,12 +5010,13 @@ let keepa3LoadSeq = 0;
 let keepa3CountKey = null;
 let keepa3ShownCount = 0;
 
-// keepa情報の全件数（条件なし）。最初の1回だけ数えて使い回す（DBの負担を減らすため）
+// keepa情報の全件数（条件なし）。DBの統計からの概算（planned）で、最初の1回だけ取って使い回す
+// （正確に数えると全件を読むため遅く、時間切れになることがある。概算は一瞬で、数百件ずれることがある）
 let keepa3TableTotal = undefined;
 let keepa3TableTotalPromise = null;
 function loadKeepa3TableTotal() {
   if (!keepa3TableTotalPromise) {
-    keepa3TableTotalPromise = supabaseClient.from("keepa情報_在庫込み").select("ASIN", { count: "exact", head: true })
+    keepa3TableTotalPromise = supabaseClient.from("keepa情報").select("ASIN", { count: "planned", head: true })
       .then(({ count, error }) => {
         if (error) { console.error(error); keepa3TableTotal = null; keepa3TableTotalPromise = null; }
         else keepa3TableTotal = count ?? 0;
@@ -5026,7 +5027,7 @@ function loadKeepa3TableTotal() {
 
 // 例：keepa情報 全67,031件中 該当1,807件 ／ 1〜100件目を表示中（並び替え）
 function keepa3CaptionText(from) {
-  const table = typeof keepa3TableTotal === "number" ? `keepa情報 全${keepa3TableTotal.toLocaleString()}件中 ` : "";
+  const table = typeof keepa3TableTotal === "number" ? `keepa情報 全約${keepa3TableTotal.toLocaleString()}件中 ` : "";
   const range = `${(from + 1).toLocaleString()}〜${(from + keepa3ShownCount).toLocaleString()}件目を表示中（${keepa3SortLabel()}）`;
   if (keepa3Total === undefined) return `${table}該当件数を数えています… ／ ${range}`;
   if (keepa3Total === null) return `${table}該当件数を数えきれませんでした ／ ${range}`;

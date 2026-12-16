@@ -5010,28 +5010,38 @@ let keepa3LoadSeq = 0;
 let keepa3CountKey = null;
 let keepa3ShownCount = 0;
 
-// keepa情報の全件数（条件なし）。DBの統計からの概算（planned）で、最初の1回だけ取って使い回す
-// （正確に数えると全件を読むため遅く、時間切れになることがある。概算は一瞬で、数百件ずれることがある）
+// 件数表示用の2つの件数。どちらも最初の1回だけ取って使い回す（undefined＝数えている途中、null＝取れなかった）
+//   keepa3TableTotal：keepa情報の全件数。正確に数えると全件を読むため時間切れになるので、DBの統計からの概算（planned）
+//   keepa3FlagTotal ：90日フラグが1以外（空白か0）の件数。他の絞り込みはかけない。索引が効くので正確に数える
 let keepa3TableTotal = undefined;
-let keepa3TableTotalPromise = null;
-function loadKeepa3TableTotal() {
-  if (!keepa3TableTotalPromise) {
-    keepa3TableTotalPromise = supabaseClient.from("keepa情報").select("ASIN", { count: "planned", head: true })
+let keepa3FlagTotal = undefined;
+let keepa3SummaryPromise = null;
+function loadKeepa3Summary() {
+  if (!keepa3SummaryPromise) {
+    const table = supabaseClient.from("keepa情報").select("ASIN", { count: "planned", head: true })
       .then(({ count, error }) => {
-        if (error) { console.error(error); keepa3TableTotal = null; keepa3TableTotalPromise = null; }
-        else keepa3TableTotal = count ?? 0;
+        if (error) { console.error("keepa情報の全件数", error); keepa3TableTotal = null; }
+        else keepa3TableTotal = count ?? null;
       });
+    const flag = supabaseClient.from("keepa情報_在庫込み").select("ASIN", { count: "exact", head: true })
+      .or(KEEPA3_FIXED_OR)
+      .then(({ count, error }) => {
+        if (error) { console.error("90日フラグ1以外の件数", error); keepa3FlagTotal = null; }
+        else keepa3FlagTotal = count ?? null;
+      });
+    keepa3SummaryPromise = Promise.all([table, flag]);
   }
-  return keepa3TableTotalPromise;
+  return keepa3SummaryPromise;
 }
 
-// 例：keepa情報 全67,031件中 該当1,807件 ／ 1〜100件目を表示中（並び替え）
+// 例：keepa情報 全約67,031件 ／ 90日フラグ1以外 1,904件 ／ 該当927件 ／ 1〜30件目を表示中（並び替え）
 function keepa3CaptionText(from) {
-  const table = typeof keepa3TableTotal === "number" ? `keepa情報 全約${keepa3TableTotal.toLocaleString()}件中 ` : "";
+  const num = (v, ok, ng) => (v === undefined ? "数えています…" : v === null ? ng : ok(v.toLocaleString()));
+  const table = `keepa情報 ${num(keepa3TableTotal, (n) => `全約${n}件`, "全件数を取得できませんでした")}`;
+  const flag = `90日フラグ1以外 ${num(keepa3FlagTotal, (n) => `${n}件`, "件数を取得できませんでした")}`;
+  const hit = num(keepa3Total, (n) => `該当${n}件`, "該当件数を数えきれませんでした");
   const range = `${(from + 1).toLocaleString()}〜${(from + keepa3ShownCount).toLocaleString()}件目を表示中（${keepa3SortLabel()}）`;
-  if (keepa3Total === undefined) return `${table}該当件数を数えています… ／ ${range}`;
-  if (keepa3Total === null) return `${table}該当件数を数えきれませんでした ／ ${range}`;
-  return `${table}該当${keepa3Total.toLocaleString()}件 ／ ${range}`;
+  return `${table} ／ ${flag} ／ ${hit} ／ ${range}`;
 }
 
 async function loadKeepa3Page(page) {
@@ -5081,7 +5091,7 @@ async function loadKeepa3Page(page) {
     return;
   }
   // 該当件数・keepa情報の全件数を数え終わったら、件数表示を更新する
-  const tablePromise = keepa3TableTotal === undefined ? loadKeepa3TableTotal() : null;
+  const tablePromise = keepa3TableTotal === undefined || keepa3FlagTotal === undefined ? loadKeepa3Summary() : null;
   if (countPromise || tablePromise) {
     await Promise.all([countPromise, tablePromise]);
     if (!isLatest() || !keepa3ShownCount) return;

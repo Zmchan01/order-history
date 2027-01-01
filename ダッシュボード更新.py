@@ -61,12 +61,19 @@ def fetch_all_skus():
 RESEARCH_SALES_FLAG_THRESHOLD = 1000
 
 
+# 旧「stockdb_リサーチ_表示用」ビューは廃止したため、stockdb と keepa情報 をJANで突き合わせて取る
+# （keepa情報のJAN列は「a, b」のように複数入ることがあるので1件ずつに分ける。定価は keepa情報 の参考価格）
 def fetch_research_jans():
     conn = psycopg2.connect(**DB_CONFIG)
     cur = conn.cursor()
     cur.execute(
-        'SELECT "JAN" FROM "stockdb_リサーチ_表示用" '
-        'WHERE ("トップカート価格" - "定価") >= %s',
+        '''SELECT DISTINCT s."JAN"
+           FROM stockdb s
+           JOIN (SELECT unnest(string_to_array(replace(k."JAN", ' ', ''), ',')) AS jan,
+                        k."トップカート価格", k."参考価格"
+                 FROM "keepa情報" k
+                 WHERE k."JAN" IS NOT NULL AND k."新品_最安値" IS NOT NULL) kj ON kj.jan = s."JAN"
+           WHERE (kj."トップカート価格" - kj."参考価格") >= %s''',
         (RESEARCH_SALES_FLAG_THRESHOLD,)
     )
     rows = [r[0] for r in cur.fetchall()]
@@ -75,15 +82,18 @@ def fetch_research_jans():
     return rows
 
 
-# 指定したJAN群に対応するASIN（Amazon情報テーブル）を取得する。
-# 1つのJANに複数ASINがある場合は先に見つかった1件を使う
+# 指定したJAN群に対応するASIN（keepa情報テーブル）を取得する。
+# 1つのJANに複数ASINがある場合は先に見つかった1件を使う（keepa情報のJAN列は複数入ることがあるので分けて照合）
 def fetch_jan_to_asin(jans):
     if not jans:
         return {}
     conn = psycopg2.connect(**DB_CONFIG)
     cur = conn.cursor()
     cur.execute(
-        'SELECT "JAN", "ASIN" FROM "Amazon情報" WHERE "JAN" = ANY(%s) AND "ASIN" IS NOT NULL',
+        '''SELECT kj.jan, kj."ASIN"
+           FROM (SELECT unnest(string_to_array(replace("JAN", ' ', ''), ',')) AS jan, "ASIN"
+                 FROM "keepa情報" WHERE "JAN" IS NOT NULL) kj
+           WHERE kj.jan = ANY(%s)''',
         (jans,)
     )
     jan_to_asin = {}

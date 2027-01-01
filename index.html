@@ -5357,23 +5357,91 @@ async function fetchAllOrderRows() {
   return allRows;
 }
 
-// 「stockdb_リサーチ_表示用」ビューを1000件ずつページ送りして全件取得する
-async function fetchAllResearchRows() {
+// 指定したテーブルを1000件ずつページ送りして全件取得する（build(q) で絞り込み・並び順を付ける）
+async function fetchAllPages(table, columns, build) {
   const pageSize = 1000;
-  let from = 0;
   let allRows = [];
-  while (true) {
-    const { data, error } = await supabaseClient
-      .from("stockdb_リサーチ_表示用")
-      .select("*")
-      .order("JAN")
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await build(supabaseClient.from(table).select(columns))
       .range(from, from + pageSize - 1);
     if (error) throw error;
     allRows = allRows.concat(data);
     if (data.length < pageSize) break;
-    from += pageSize;
   }
   return allRows;
+}
+
+// リサーチタブの行を作る（旧「stockdb_リサーチ_表示用」ビューの代わり）
+// stockdb を読み、商品名・新品最安値・ランキング・定価などは keepa情報 から JAN で埋める。
+// 列名は旧ビューと同じにしているので、buildStockdbList 以降はそのまま使える。
+//   ランキング … keepa情報に現在順位が無いので 大ランキング順位最小_7日
+//   出品者数   … 新品_出品者数 ＋ 中古_出品者数
+//   旧ビューと同じく、keepa情報に新品最安値がある商品だけを表示する
+async function fetchAllResearchRows() {
+  const [stockRows, keepaRows] = await Promise.all([
+    fetchAllPages("stockdb",
+      "JAN,SKU_自社,SKU_tc,在庫数_自社,在庫数_tc,更新在庫数,リサーチ_利益,配送サイズ,配送料金,税込卸値_tc,税込卸値_自社,リサーチ_売れ筋判定",
+      (q) => q.not("JAN", "is", null).order("JAN")),
+    fetchAllPages("keepa情報",
+      "ASIN,JAN,タイトル,新品_最安値,大ランキング順位最小_7日,参考価格,メーカー名_日,新品_最小価格_7日,中古_最小価格_7日,新品_出品者数,中古_出品者数,最新取得日時",
+      (q) => q.not("JAN", "is", null).not("新品_最安値", "is", null).order("ASIN")),
+  ]);
+
+  // keepa情報のJAN列は「a, b」のように複数入ることがあるので1件ずつに分け、同じJANは最新取得日時が新しい行を使う
+  const keepaByJan = new Map();
+  for (const k of keepaRows) {
+    for (const jan of String(k["JAN"]).split(",").map((s) => s.trim()).filter(Boolean)) {
+      const prev = keepaByJan.get(jan);
+      if (!prev || (k["最新取得日時"] || "") > (prev["最新取得日時"] || "")) keepaByJan.set(jan, k);
+    }
+  }
+
+  const num = (v) => (v == null ? null : Number(v));
+  // 下限価格（旧ビューと同じ式）：(価格＋送料＋梱包200＋作業費)×(1＋手数料15%×1.1) を四捨五入
+  const lowerLimit = (base, ship) => {
+    if (base == null) return null;
+    const work = base < 250 ? base * 2 : base < 1500 ? 300 : 500;
+    return Math.round((base + (ship ?? 0) + 200 + work) * (1 + 0.15 * 1.1));
+  };
+
+  const rows = [];
+  for (const s of stockRows) {
+    const k = keepaByJan.get(s["JAN"]);
+    if (!k) continue;
+    const hasTc = s["SKU_tc"] != null;
+    const stockTc = hasTc ? num(s["更新在庫数"]) : num(s["在庫数_tc"]);
+    const wholesale = hasTc ? num(s["税込卸値_tc"]) : num(s["税込卸値_自社"]);
+    const ship = num(s["配送料金"]);
+    const listPrice = num(k["参考価格"]);
+    const sellerNew = num(k["新品_出品者数"]);
+    const sellerUsed = num(k["中古_出品者数"]);
+    rows.push({
+      "JAN": s["JAN"],
+      "商品名": k["タイトル"],
+      "SKU_自社": s["SKU_自社"],
+      "SKU_tc": s["SKU_tc"],
+      "在庫数": (num(s["在庫数_自社"]) ?? 0) + (stockTc ?? 0),
+      "新品_最安値": num(k["新品_最安値"]),
+      "ランキング": num(k["大ランキング順位最小_7日"]),
+      "定価": listPrice,
+      "利益": num(s["リサーチ_利益"]),
+      "配送サイズ": s["配送サイズ"],
+      "配送料金": ship,
+      "卸値": wholesale,
+      "メーカー名": k["メーカー名_日"],
+      "在庫数_自社": s["在庫数_自社"],
+      "在庫数_tc": stockTc,
+      "ASIN": k["ASIN"],
+      "売れ筋判定": s["リサーチ_売れ筋判定"],
+      "新品最低価格": num(k["新品_最小価格_7日"]),
+      "中古最低価格": num(k["中古_最小価格_7日"]),
+      "出品者数": sellerNew == null && sellerUsed == null ? null : (sellerNew ?? 0) + (sellerUsed ?? 0),
+      "最終取得日時": k["最新取得日時"],
+      "下限_卸値ver": lowerLimit(wholesale, ship),
+      "下限_定価ver": lowerLimit(listPrice, ship),
+    });
+  }
+  return rows;
 }
 
 // 取得した行から、グラフ用の月次集計（取消済みは除外）を組み立てる
